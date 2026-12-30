@@ -1,0 +1,4 @@
+#!/bin/sh
+# Starts Meridian from this folder.
+here=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m meridian "$@"
