@@ -31,6 +31,7 @@ DEFAULTS = {
         "appearance": "auto",          # auto | light | dark
         "restore_session": True,
         "smooth_scrolling": True,
+        "sleep_tabs": True,
         "update_extensions": True,
         "tint_toolbar": True,
         "own_frame": OWN_FRAME,

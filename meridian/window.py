@@ -458,6 +458,7 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
             return
         if self.active and self.active in self.tabs:
             self.active.capture()
+            self.active.last_used = time.monotonic()
             self.active.button.remove_css_class("active")
         self.close_find()
         self.stop_editing()
@@ -509,8 +510,8 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         if tab.button.get_parent():
             self.tab_list.remove(tab.button)
         self.pages.remove(tab.stack)
-        tab.dispose()
         self.app.extensions.tab_gone(tab)
+        tab.dispose()
         self.media.sync()
         self._relayout()
         if self.body.get_visible_child_name() == "overview":

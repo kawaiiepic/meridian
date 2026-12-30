@@ -31,6 +31,14 @@ into a tile at the top; right-click a tile to move or unpin it.
 When another tab plays something, its controls appear at the bottom of the sidebar.
 Hover to see every card.
 
+Tabs you have not looked at for 15 minutes are put to sleep to free their memory, and
+load again when you select them. Pinned tabs, and tabs that play something, use the
+camera or hold something you typed, stay awake. You can turn this off in Settings.
+
+If Meridian crashes, `~/.cache/meridian/crash.log` says where, once you have opened it
+again. The log stays on your computer. It can contain messages from websites, so read it
+before sharing it.
+
 ## Extensions
 
 Open an add-on on addons.mozilla.org and press **Add to Meridian**, or use the puzzle
@@ -58,6 +66,7 @@ Data lives in `~/.local/share/meridian` and `~/.cache/meridian`.
 |---|---|
 | `meridian/app.py` | Application, shared WebKit session, settings, shortcuts |
 | `meridian/window.py` | Toolbar, sidebar with tabs and pins, downloads panel, start page, overview |
+| `meridian/sleep.py`, `meridian/crashlog.py` | Putting unused tabs to sleep, the log |
 | `meridian/tab.py` | A tab and its web view, downloads |
 | `meridian/media.py` | Media cards and the scripts that watch for playback |
 | `meridian/extensions.py` | Installing and running extensions |

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit
 
-from . import APP_ID, APP_NAME, media, pages
+from . import APP_ID, APP_NAME, crashlog, media, pages, sleep
 from .extension_ui import ExtensionUI
 from .extensions import ExtensionHost
 from .store import CACHE, DATA, ENGINES, Store
@@ -51,6 +51,7 @@ class App(Gtk.Application):
         GLib.set_application_name(APP_NAME)
         Gtk.Window.set_default_icon_name(APP_ID)
         self.store = Store()
+        crashlog.start(CACHE)
         # With no desktop portal GTK reports a DPI of -1, which WebKit turns into
         # a NaN zoom level and blank pages.
         gtk = Gtk.Settings.get_default()
@@ -95,6 +96,8 @@ class App(Gtk.Application):
         # objects must only be released on this one.
         gc.disable()
         GLib.timeout_add_seconds(60, lambda: gc.collect() is not None)
+        GLib.timeout_add_seconds(60, lambda: crashlog.trim() is None)
+        GLib.timeout_add_seconds(60, lambda: sleep.sweep(self) is None)
         self.extensions = ExtensionHost(self)
         self.extension_ui = ExtensionUI(self)
         self.apply_prefs()
@@ -323,6 +326,7 @@ class App(Gtk.Application):
                 self._choice_row("Appearance", "appearance",
                                  {"auto": "Match system", "light": "Light", "dark": "Dark"}),
                 self.switch_row("Reopen tabs from last session", "restore_session"),
+                self.switch_row("Free memory from tabs unused for 15 minutes", "sleep_tabs"),
                 self.switch_row("Smooth scrolling (applies to new tabs)", "smooth_scrolling"),
                 self.switch_row("Draw rounded corners and shadow", "own_frame")]),
             "Toolbar": ("sliders", [

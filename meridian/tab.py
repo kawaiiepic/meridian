@@ -3,6 +3,7 @@ import ctypes
 import json
 import os
 import threading
+import time
 
 from gi.repository import GdkPixbuf, Gio, GLib, Gdk, Gtk, WebKit
 
@@ -37,11 +38,18 @@ class Tab:
         self.reader = None
         self.icon_url = None
         self.closed = False
+        # Tabs opened from one another may share a page process.
+        self.family = next((t.family for w in self.app.windows for t in w.tabs if t.view is related), self.id)
+        self.last_used = time.monotonic()
+        self.edited = False          # typed into, or the answer to a sent form
+        self._sending = False
+        self.resume = None           # (address, scroll position) from before sleeping
 
         self.media = None            # what is playing, as reported by media.WATCH_JS
         self.media_order = 0
         self.ucm = self.app.content_manager()
         self.ucm.connect("script-message-received::media", self._on_media)
+        self.ucm.connect("script-message-received::edited", lambda *_: setattr(self, "edited", True))
 
         if not win.is_private:
             self.app.extensions.equip(self.ucm, self)
@@ -162,9 +170,21 @@ class Tab:
         self.win.sync(self)
 
     def wake(self):
-        """Restored tabs only start loading once they are looked at."""
-        if self.pending:
+        """Restored and sleeping tabs only load once they are looked at."""
+        if self.pending and self.resume:
+            self.pending, self.opening = None, self.address
+            self.view.reload()      # rather than load(), which would add to the history
+            self.win.sync(self)
+        elif self.pending:
             self.load(self.pending)
+
+    def sleep(self, scroll=0):
+        """Ends the page's process. The address, title and history stay."""
+        self._set_media(None)
+        self.pending, self.resume = self.address, (self.address, scroll)
+        self.app.extensions.tab_moved_on(self)
+        self.app.extensions.tab_event("tabs.onUpdated", self, {"discarded": True})
+        self.view.terminate_web_process()
 
     def reload(self, hard=False):
         self.leave_reader()
@@ -176,6 +196,8 @@ class Tab:
             self.view.reload()
 
     def _on_title(self, *_):
+        if self.closed:
+            return
         title = self.view.get_title()
         if title and not self.error_for:
             self.title = title
@@ -186,6 +208,8 @@ class Tab:
         self.win.sync_title(self)
 
     def _on_uri(self, *_):
+        if self.closed:
+            return
         uri = self.view.get_uri()
         if uri and uri != "about:blank":
             moved, self.address = self._arrived and uri != self.address, uri
@@ -198,7 +222,7 @@ class Tab:
 
     def _on_favicon(self, *_):
         tex = self.view.get_favicon()
-        if not tex or not self.address:
+        if self.closed or not tex or not self.address:
             return
         path = self.store.icon_path(self.address)
         if path and not self.win.is_private:
@@ -216,6 +240,8 @@ class Tab:
         self.win.icon_changed()
 
     def _on_load(self, _view, event):
+        if self.closed:
+            return
         ext = self.app.extensions
         if event == WebKit.LoadEvent.STARTED:
             self.can_read = self._arrived = False
@@ -228,6 +254,7 @@ class Tab:
             self.leave_reader()
             self._set_media(None)
             self._arrived, self.opening = True, None
+            self.edited, self._sending = self._sending, False
             ext.tab_moved_on(self)
             ext.tab_event("webNavigation.onCommitted", self)
             ext.tab_event("tabs.onUpdated", self, {"status": "loading", "url": self.address})
@@ -238,6 +265,9 @@ class Tab:
             if not self.win.is_private:
                 self.store.visit(self.address, self.view.get_title())
             self.run_js(pages.READER_JS % "false", self._reader_known)
+            if self.resume and self.resume[0] == self.address and self.resume[1]:
+                self.run_js("scrollTo(0, %d)" % self.resume[1], lambda _: None)
+            self.resume = None
             GLib.timeout_add(400, self.capture)
         self.win.sync(self)
 
@@ -284,6 +314,9 @@ class Tab:
     # -- navigation decisions -------------------------------------------------
     def _on_policy(self, _view, decision, kind):
         P = WebKit.PolicyDecisionType
+        if kind == P.NAVIGATION_ACTION:
+            method = decision.get_navigation_action().get_request().get_http_method()
+            self._sending = method not in (None, "GET")
         if kind == P.RESPONSE:
             headers = decision.get_response().get_http_headers()
             placement = (headers and headers.get_one("Content-Disposition")) or ""
@@ -426,6 +459,8 @@ class Tab:
                 return
             if not self.closed:
                 done(value.to_string())
+        if self.closed:
+            return
         # An isolated world, so pages cannot interfere with these scripts.
         self.view.evaluate_javascript(script, -1, "meridian", None, None, finish)
 
@@ -484,7 +519,7 @@ class Tab:
                 pass
             if done:
                 done()
-        if self.view.get_mapped() and self.address and not self.closed:
+        if not self.closed and self.address and self.view.get_mapped():
             self.view.get_snapshot(WebKit.SnapshotRegion.VISIBLE, WebKit.SnapshotOptions.NONE,
                                    None, finish)
         elif done:
@@ -493,7 +528,15 @@ class Tab:
 
     def dispose(self):
         self.closed = True
-        self.view.terminate_web_process()
+        if any(t.family == self.family and not t.pending for w in self.app.windows for t in w.tabs if t is not self):
+            # Ending the process could end the page that opened this one, as when
+            # a sign-in window closes itself. This closes just the page,
+            # but not from within its own "close" signal.
+            self.view.set_is_muted(True)
+            self.stack.remove(self.view)
+            GLib.idle_add(lambda: self.view.run_dispose())
+        else:
+            self.view.terminate_web_process()
 
 
 def decode_webp(path, limit=100_000_000, size=640):

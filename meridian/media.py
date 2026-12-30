@@ -80,16 +80,30 @@ WATCH_JS = r"""
 """
 
 
+# Says once that something was typed or chosen, in any frame. Such a page is
+# never put to sleep, see sleep.py.
+EDIT_JS = r"""
+addEventListener('input', function heard(e) {
+  if (!e.isTrusted) return;
+  removeEventListener('input', heard, true);
+  window.webkit.messageHandlers.edited.postMessage('');
+}, true);
+"""
+
+
 def install(manager):
     """Set up one tab's content manager. Each tab has its own, which is how a
     message is known to belong to that tab."""
     add_scripts(manager)
     manager.register_script_message_handler("media", WORLD)
+    manager.register_script_message_handler("edited", WORLD)
 
 
 def add_scripts(manager):
     top, start = WebKit.UserContentInjectedFrames.TOP_FRAME, WebKit.UserScriptInjectionTime.START
     manager.add_script(WebKit.UserScript.new_for_world(WATCH_JS, top, start, WORLD, None, None))
+    manager.add_script(WebKit.UserScript.new_for_world(
+        EDIT_JS, WebKit.UserContentInjectedFrames.ALL_FRAMES, start, WORLD, None, None))
     manager.add_script(WebKit.UserScript.new(PAGE_JS, top, start, None, None))
 
 
