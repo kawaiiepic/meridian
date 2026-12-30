@@ -9,6 +9,7 @@ import time
 
 from gi.repository import WebKit
 
+from . import engine
 from .media import WORLD
 
 AFTER = 15 * 60
@@ -51,7 +52,7 @@ def _ask(app, tabs):
 
     def answered(view, result, tab):
         try:
-            answers[tab] = json.loads(view.evaluate_javascript_finish(result).to_string())
+            answers[tab] = json.loads(engine.text(view.evaluate_javascript_finish(result)))
         except Exception:       # it navigated or broke meanwhile: leave the whole family alone
             answers[tab] = {"playing": True}
         if len(answers) < len(tabs):

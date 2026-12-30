@@ -3,6 +3,7 @@ import json
 
 from gi.repository import GLib, Gtk, WebKit
 
+from . import engine
 from .gopass import FOCUS_JS
 from .widgets import box, icon_button, label
 
@@ -341,7 +342,7 @@ class MediaStack(Gtk.Box):
 def parse(value):
     """A message from WATCH_JS, or None when there is nothing to show."""
     try:
-        m = json.loads(value.to_string())
+        m = json.loads(engine.text(value))
     except ValueError:
         return None
     return m if isinstance(m, dict) or m == "pip-over" else None

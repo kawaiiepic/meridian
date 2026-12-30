@@ -7,7 +7,7 @@ import time
 
 from gi.repository import GdkPixbuf, Gio, GLib, Gdk, Gtk, WebKit
 
-from . import media, pages, pip, tabdrag
+from . import engine, media, pages, pip, tabdrag
 from .extensions import SCHEME as EXTENSION
 from .store import host_of
 from .widgets import Icon, box, favicon, icon_button, label
@@ -50,7 +50,7 @@ class Tab:
         self.media_order = 0
         self.ucm = self.app.content_manager()
         self.ucm.connect("script-message-received::media", self._on_media)
-        self.ucm.connect("script-message-received::edited", lambda *_: setattr(self, "edited", True))
+        self.ucm.connect("script-message-received::edited", self._on_edited)
 
         self.ucm.connect("script-message-received::login", self._on_login_field)
 
@@ -448,9 +448,13 @@ class Tab:
     def _on_media(self, _manager, value):
         self._set_media(media.parse(value))
 
+    def _on_edited(self, _manager, value):
+        engine.keep(value)
+        self.edited = True
+
     def _on_login_field(self, _manager, value):
         if not self.closed:
-            self.win.login_offer.field(self, json.loads(value.to_string()))
+            self.win.login_offer.field(self, json.loads(engine.text(value)))
 
     def _set_media(self, info):
         if self.closed or info is None and self.media is None:
@@ -519,7 +523,7 @@ class Tab:
             except GLib.Error:
                 return
             if not self.closed:
-                done(value.to_string())
+                done(engine.text(value))
         if self.closed:
             return
         # An isolated world, so pages cannot interfere with these scripts.

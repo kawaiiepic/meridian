@@ -85,6 +85,7 @@ Data lives in `~/.local/share/meridian` and `~/.cache/meridian`.
 | `meridian/app.py` | Application, shared WebKit session, settings, shortcuts |
 | `meridian/window.py` | Toolbar, sidebar with tabs and pins, downloads panel, start page, overview |
 | `meridian/sleep.py`, `meridian/crashlog.py` | Putting unused tabs to sleep, the log |
+| `meridian/engine.py` | Works around a crash in WebKit |
 | `meridian/tab.py` | A tab and its web view, downloads |
 | `meridian/tabdrag.py`, `meridian/pip.py` | Pulling tabs out, Picture in Picture |
 | `meridian/gopass.py` | Logins from gopass |

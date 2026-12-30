@@ -29,7 +29,7 @@ gi.require_version("JavaScriptCore", "6.0")
 gi.require_version("Soup", "3.0")
 from gi.repository import GdkPixbuf, Gdk, Gio, GLib, Gtk, JavaScriptCore, Soup, WebKit
 
-from . import APP_NAME, content_rules, media
+from . import APP_NAME, content_rules, engine, media
 from .store import CACHE, DATA
 
 SCHEME = "webkit-extension"
@@ -807,7 +807,7 @@ class ExtensionHost(Calls):
 
     # -- conversation ------------------------------------------------------------
     def _receive(self, value, reply, tab, view, key):
-        js = value.get_context()
+        js = engine.keep(value)
 
         def answer(result, error):
             out = {"e": error} if error is not None else {"v": result} if result is not None else {}

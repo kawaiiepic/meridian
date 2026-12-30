@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, Soup, WebKit
 
+from . import engine
 from .widgets import Icon, box, clear, icon_button, label
 
 WORLD = "meridian"
@@ -214,7 +215,7 @@ def starting(entries, host, typed):
 def ask_page(tab, script, done, **args):
     def finished(view, res):
         try:
-            answer = view.call_async_javascript_function_finish(res).to_string()
+            answer = engine.text(view.call_async_javascript_function_finish(res))
         except GLib.Error:
             answer = ""
         if not tab.closed:

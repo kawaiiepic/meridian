@@ -8,7 +8,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit
 
-from . import APP_NAME, native
+from . import APP_NAME, engine, native
 
 
 def extensions():
@@ -456,6 +456,8 @@ class Calls:
             later.set([{"frameId": 0, "result": value}, *({"frameId": o.frame, "result": None} for o in rest)])
 
         def read(js):
+            if js:
+                engine.keep(js)
             text = js.to_json(0) if js and not js.is_undefined() else None
             try:
                 return json.loads(text) if text else None
