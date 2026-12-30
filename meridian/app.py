@@ -5,7 +5,7 @@ from pathlib import Path
 
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit
 
-from . import APP_ID, APP_NAME, crashlog, media, pages, sleep
+from . import APP_ID, APP_NAME, crashlog, gopass, media, pages, sleep
 from .extension_ui import ExtensionUI
 from .extensions import ExtensionHost
 from .store import CACHE, DATA, ENGINES, Store
@@ -30,7 +30,8 @@ SHORTCUTS = {
     "win.history": ["<Ctrl>y", "<Ctrl>h"], "win.bookmarks": ["<Ctrl><Shift>b"],
     "win.downloads": ["<Ctrl>j"], "win.add-bookmark": ["<Ctrl>d"], "win.add-reading": ["<Ctrl><Shift>d"],
     "win.print": ["<Ctrl>p"], "win.save-page": ["<Ctrl>s"], "win.inspect": ["<Ctrl><Shift>i", "F12"],
-    "win.fullscreen": ["F11"],
+    "win.fullscreen": ["F11"], "win.pip": ["<Ctrl><Shift>bracketright", "<Ctrl><Shift>braceright"],
+    "win.logins": ["<Ctrl><Shift>k"],
     **{f"win.tab-number({n})": [f"<Ctrl>{n}"] for n in range(1, 10)},
 }
 
@@ -211,12 +212,14 @@ class App(Gtk.Application):
             win.new_tab(u)
         win.present()
 
-    def new_window(self, private=False, uris=(), restore=None):
+    def new_window(self, private=False, uris=(), restore=None, tab=None):
         if not private:
             self._start_extensions()
         win = Window(self, private)
         self.windows.append(win)
-        if restore:
+        if tab:
+            win.take(tab)
+        elif restore:
             for t in restore["tabs"]:
                 pin = t.get("pin")
                 if t.get("pinned") and t["url"]:      # saved by an older version
@@ -337,6 +340,7 @@ class App(Gtk.Application):
                 self.switch_row("Prevent cross-site tracking", "prevent_tracking"),
                 self.switch_row("Block known trackers", "block_trackers"),
                 self.switch_row("Allow JavaScript", "javascript"),
+                *([self.switch_row("Fill logins from gopass", "gopass")] if gopass.installed() else []),
                 box(label("History and website data", hexpand=True), wipe, spacing=16, css=("setting",))]),
         }
         panes["Extensions"] = ("puzzle", self.extension_ui.settings_pane(win))

@@ -3,6 +3,7 @@ import json
 
 from gi.repository import GLib, Gtk, WebKit
 
+from .gopass import FOCUS_JS
 from .widgets import box, icon_button, label
 
 WORLD = "meridian"
@@ -30,7 +31,7 @@ PAGE_JS = r"""
 # Runs in an isolated world: pages can neither call it nor fake its messages.
 WATCH_JS = r"""
 (() => {
-  let media = null, dismissed = false, last = '';
+  let media = null, dismissed = false, last = '', pip = null;
   const can = {nexttrack: false, previoustrack: false};
   const post = o => {
     const s = JSON.stringify(o);
@@ -43,6 +44,7 @@ WATCH_JS = r"""
     post({title: (info && info.title) || document.title || location.hostname,
           artist: (info && info.artist) || location.hostname.replace(/^www\./, ''),
           paused: media.paused, muted: media.muted || media.volume === 0,
+          ratio: media.videoWidth ? media.videoWidth / media.videoHeight : 0,
           time: Math.floor(media.currentTime),
           duration: isFinite(media.duration) ? Math.floor(media.duration) : 0,
           next: can.nexttrack, previous: can.previoustrack});
@@ -56,13 +58,13 @@ WATCH_JS = r"""
     if (!(m instanceof HTMLMediaElement)) return;
     // Silent previews, background loops and short sound effects are not worth a card.
     const real = !m.muted && m.volume > 0 && !(m.duration < 5);
-    if (m !== media && !m.paused && real) { media = m; dismissed = false; }
+    if (m !== media && !pip && !m.paused && real) { media = m; dismissed = false; }
     if (m === media) {
       if (e.type === 'play') dismissed = false;
       send();
     }
   };
-  for (const type of ['play', 'playing', 'pause', 'timeupdate', 'durationchange', 'volumechange', 'seeked', 'ended'])
+  for (const type of ['play', 'playing', 'pause', 'timeupdate', 'durationchange', 'volumechange', 'seeked', 'ended', 'resize'])
     document.addEventListener(type, consider, true);
   document.addEventListener('emptied', () => setTimeout(send, 1500), true);
   window.meridianMedia = (command, value) => {
@@ -74,7 +76,64 @@ WATCH_JS = r"""
     }
     else if (command === 'seek') media.currentTime = value;
     else if (command === 'dismiss') { media.pause(); dismissed = true; last = ''; }
+    else if (command === 'pause') media.pause();
     else document.dispatchEvent(new Event('meridian-media-do-' + command));
+  };
+
+  // Picture in Picture, see pip.py. The video is shown as a popover: that puts it above
+  // the whole page and frees it from whatever its surroundings clip, move or fade,
+  // without taking it out of its place, which would interrupt it.
+  const FILL = `
+    [data-meridian-pip] { all: unset; display: block !important; position: fixed !important;
+      inset: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
+      width: 100vw !important; height: 100vh !important; min-width: 0 !important; min-height: 0 !important;
+      max-width: none !important; max-height: none !important; transform: none !important;
+      translate: none !important; scale: none !important; rotate: none !important;
+      object-fit: contain !important; object-position: center !important; background: #000 !important;
+      opacity: 1 !important; visibility: visible !important; filter: none !important;
+      clip-path: none !important; mask: none !important; border-radius: 0 !important;
+      transition: none !important; animation: none !important; }
+    :root { overflow: hidden !important; }
+    [data-meridian-pip]::backdrop { background: #000 !important; }`;
+  const biggest = () => {
+    const size = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+    return [...document.querySelectorAll('video')].filter(v => v.videoWidth && size(v))
+      .sort((a, b) => a.paused - b.paused || size(b) - size(a))[0];
+  };
+  const leave = () => {
+    const {video, root, sheet, popover, controls, x, y} = pip;
+    pip = null;
+    try { video.hidePopover(); } catch {}
+    popover === null ? video.removeAttribute('popover') : video.setAttribute('popover', popover);
+    video.removeAttribute('data-meridian-pip');
+    video.controls = controls;
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets].filter(s => s !== sheet);
+    // The page gets its old size back a moment later, and may have moved until then.
+    const back = () => scrollTo({left: x, top: y, behavior: 'instant'});
+    back(); setTimeout(back, 120); setTimeout(back, 400);
+  };
+  window.meridianPip = on => {
+    if (!on) { if (pip) leave(); return ''; }
+    const video = media instanceof HTMLVideoElement && media.videoWidth && media.isConnected ? media : biggest();
+    if (!video || pip) return '';
+    const root = video.getRootNode(), sheet = new CSSStyleSheet();
+    sheet.replaceSync(FILL);
+    pip = {video, root, sheet, popover: video.getAttribute('popover'), controls: video.controls, x: scrollX, y: scrollY};
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    video.controls = false;
+    video.setAttribute('data-meridian-pip', '');
+    video.setAttribute('popover', 'manual');
+    try { video.showPopover(); } catch { leave(); return ''; }
+    media = video; dismissed = false; last = ''; send();
+    // Gone from the page, or closed by it: nothing left to show.
+    const ours = pip;
+    const watch = setInterval(() => {
+      if (pip !== ours) return clearInterval(watch);
+      if (video.isConnected && video.matches(':popover-open')) return;
+      clearInterval(watch); leave();
+      window.webkit.messageHandlers.media.postMessage('"pip-over"');
+    }, 500);
+    return String(video.videoWidth / video.videoHeight);
   };
 })()
 """
@@ -97,6 +156,7 @@ def install(manager):
     add_scripts(manager)
     manager.register_script_message_handler("media", WORLD)
     manager.register_script_message_handler("edited", WORLD)
+    manager.register_script_message_handler("login", WORLD)
 
 
 def add_scripts(manager):
@@ -104,6 +164,7 @@ def add_scripts(manager):
     manager.add_script(WebKit.UserScript.new_for_world(WATCH_JS, top, start, WORLD, None, None))
     manager.add_script(WebKit.UserScript.new_for_world(
         EDIT_JS, WebKit.UserContentInjectedFrames.ALL_FRAMES, start, WORLD, None, None))
+    manager.add_script(WebKit.UserScript.new_for_world(FOCUS_JS, top, start, WORLD, None, None))
     manager.add_script(WebKit.UserScript.new(PAGE_JS, top, start, None, None))
 
 
@@ -145,7 +206,8 @@ class MediaCard(Gtk.Box):
         self.play = icon_button("play", "Play", command("toggle"), size=19)
         self.next = icon_button("next", "Next", command("nexttrack"), size=17)
         self.mute = icon_button("speaker", "Mute", command("mute"), size=17)
-        controls = box(self.prev, self.play, self.next, self.mute, homogeneous=True)
+        self.pip = icon_button("pip", "Picture in Picture", tab.toggle_pip, size=17)
+        controls = box(self.prev, self.play, self.next, self.mute, self.pip, homogeneous=True)
         self.append(self.details)
         self.append(controls)
         self.update()
@@ -161,6 +223,8 @@ class MediaCard(Gtk.Box):
         self.mute.set_tooltip_text("Unmute" if m["muted"] else "Mute")
         self.prev.set_sensitive(m["previous"])
         self.next.set_sensitive(m["next"])
+        self.pip.set_visible(bool(m.get("ratio")))
+        self.pip.set_tooltip_text("Leave Picture in Picture" if self.tab.pip else "Picture in Picture")
         live = not m["duration"]
         self.scale.set_visible(not live)
         self.now.set_label("Live" if live else clock(m["time"]))
@@ -280,4 +344,4 @@ def parse(value):
         m = json.loads(value.to_string())
     except ValueError:
         return None
-    return m if isinstance(m, dict) else None
+    return m if isinstance(m, dict) or m == "pip-over" else None

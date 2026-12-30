@@ -7,12 +7,13 @@ import time
 
 from gi.repository import GdkPixbuf, Gio, GLib, Gdk, Gtk, WebKit
 
-from . import media, pages
+from . import media, pages, pip, tabdrag
 from .extensions import SCHEME as EXTENSION
 from .store import host_of
 from .widgets import Icon, box, favicon, icon_button, label
 
 WEB_SCHEMES = ("http", "https", "file", "about", "data", "blob")
+PULL = 24       # how far outside its row a tab must be dragged to come loose
 
 
 class Tab:
@@ -51,6 +52,8 @@ class Tab:
         self.ucm.connect("script-message-received::media", self._on_media)
         self.ucm.connect("script-message-received::edited", lambda *_: setattr(self, "edited", True))
 
+        self.ucm.connect("script-message-received::login", self._on_login_field)
+
         if not win.is_private:
             self.app.extensions.equip(self.ucm, self)
 
@@ -61,15 +64,17 @@ class Tab:
             props["network_session"] = win.session
         self.view = WebKit.WebView(hexpand=True, vexpand=True, **props)
         self.stack = Gtk.Stack(hexpand=True, vexpand=True)
-        self.stack.add_named(self.view, "web")
+        self.holder = box(self.view)     # keeps the page's place while it is in Picture in Picture
+        self.pip = None
+        self.stack.add_named(self.holder, "web")
         self._build_button()
 
         v = self.view
         v.connect("notify::title", self._on_title)
         v.connect("notify::uri", self._on_uri)
         v.connect("notify::favicon", self._on_favicon)
-        v.connect("notify::estimated-load-progress", lambda *_: win.sync_progress(self))
-        v.connect("notify::theme-color", lambda *_: win.sync_tint(self))
+        v.connect("notify::estimated-load-progress", lambda *_: self.win.sync_progress(self))
+        v.connect("notify::theme-color", lambda *_: self.win.sync_tint(self))
         v.connect("notify::is-playing-audio", lambda *_: self.sync_audio())
         v.connect("notify::is-muted", lambda *_: self.sync_audio())
         v.connect("load-changed", self._on_load)
@@ -81,9 +86,9 @@ class Tab:
         v.connect("permission-request", self._on_permission)
         v.connect("context-menu", self._on_context_menu)
         v.connect("mouse-target-changed", self._on_hover)
-        v.connect("enter-fullscreen", lambda *_: win.page_fullscreen(True))
-        v.connect("leave-fullscreen", lambda *_: win.page_fullscreen(False))
-        v.connect("close", lambda *_: win.drop_tab(self))
+        v.connect("enter-fullscreen", lambda *_: self.win.page_fullscreen(True))
+        v.connect("leave-fullscreen", lambda *_: self.win.page_fullscreen(False))
+        v.connect("close", lambda *_: self.win.drop_tab(self))
 
     # -- sidebar row ----------------------------------------------------------
     def _build_button(self):
@@ -102,7 +107,7 @@ class Tab:
         self.button.add_controller(click)
         drag = Gtk.GestureDrag()
         drag.connect("drag-update", self._on_drag)
-        drag.connect("drag-end", lambda *_: setattr(self, "_dragging", False))
+        drag.connect("drag-end", self._drag_over)
         self.button.add_controller(drag)
         self.sync_button()
 
@@ -120,7 +125,15 @@ class Tab:
         elif which == 3:
             self.win.tab_menu(self, x, y)
 
-    def _on_drag(self, gesture, _dx, dy):
+    def _drag_over(self, *_):
+        self._dragging = False
+
+    def _on_drag(self, gesture, dx, dy):
+        _ok, sx, _sy = gesture.get_start_point()
+        if not -PULL < sx + dx < self.button.get_width() + PULL:
+            self._dragging = False
+            tabdrag.start(self, gesture)
+            return
         if abs(dy) < 8 and not getattr(self, "_dragging", False):
             return
         self._dragging = True
@@ -251,6 +264,7 @@ class Tab:
             else:
                 self.error_for = None
         elif event == WebKit.LoadEvent.COMMITTED:
+            self.end_pip()
             self.leave_reader()
             self._set_media(None)
             self._arrived, self.opening = True, None
@@ -303,6 +317,7 @@ class Tab:
     def _on_crash(self, _view, reason):
         if self.closed or reason == WebKit.WebProcessTerminationReason.TERMINATED_BY_API:
             return
+        self.end_pip()
         self._set_media(None)
         self._show_error(self.address, "This Page Stopped Working",
                          "The page’s process ended unexpectedly. Reload to try again.")
@@ -433,8 +448,15 @@ class Tab:
     def _on_media(self, _manager, value):
         self._set_media(media.parse(value))
 
+    def _on_login_field(self, _manager, value):
+        if not self.closed:
+            self.win.login_offer.field(self, json.loads(value.to_string()))
+
     def _set_media(self, info):
         if self.closed or info is None and self.media is None:
+            return
+        if info == "pip-over":
+            self.end_pip()
             return
         started = info and not info["paused"] and (not self.media or self.media["paused"])
         self.media = info
@@ -442,6 +464,9 @@ class Tab:
             Tab.media_count += 1
             self.media_order = Tab.media_count
         self.win.media.sync()
+        self.win.sync_media(self)
+        if self.pip:
+            self.pip.update()
 
     def media_command(self, name, value=0):
         self.view.evaluate_javascript(
@@ -449,6 +474,42 @@ class Tab:
             -1, media.WORLD, None, None, None)
         if name == "dismiss":
             self._set_media(None)
+
+    # -- Picture in Picture ------------------------------------------------------
+    def toggle_pip(self):
+        if self.pip:
+            self.end_pip()
+        elif self.address and not self.pending and not self.win.in_page_fullscreen:
+            self.run_js("window.meridianPip ? window.meridianPip(true) : ''", self._start_pip)
+
+    def _start_pip(self, ratio):
+        if self.pip:
+            return
+        if not ratio:
+            self.win.toast("No video found on this page")
+            return
+        self.leave_reader()
+        width = self.view.get_width()
+        self.holder.remove(self.view)
+        self.pip = pip.PipWindow(self, max(.2, min(float(ratio), 5)))
+        self.pip.shrunk.full = max(width, 640)
+        self.holder.append(pip.note(self))
+        self.pip.present()
+        self.win.media.sync()
+        self.win.sync(self)
+
+    def end_pip(self, pause=False):
+        if not self.pip:
+            return
+        window, self.pip = self.pip, None
+        window.drop()
+        self.holder.remove(self.holder.get_first_child())
+        self.holder.append(self.view)
+        if pause:
+            self.media_command("pause")
+        self.run_js("window.meridianPip && window.meridianPip(false); ''", lambda _: None)
+        self.win.media.sync()
+        self.win.sync(self)
 
     # -- reader, snapshots, scripts -------------------------------------------
     def run_js(self, script, done):
@@ -519,7 +580,7 @@ class Tab:
                 pass
             if done:
                 done()
-        if not self.closed and self.address and self.view.get_mapped():
+        if not self.closed and self.address and not self.pip and self.view.get_mapped():
             self.view.get_snapshot(WebKit.SnapshotRegion.VISIBLE, WebKit.SnapshotOptions.NONE,
                                    None, finish)
         elif done:
@@ -527,13 +588,14 @@ class Tab:
         return False
 
     def dispose(self):
+        self.end_pip()
         self.closed = True
         if any(t.family == self.family and not t.pending for w in self.app.windows for t in w.tabs if t is not self):
             # Ending the process could end the page that opened this one, as when
             # a sign-in window closes itself. This closes just the page,
             # but not from within its own "close" signal.
             self.view.set_is_muted(True)
-            self.stack.remove(self.view)
+            self.holder.remove(self.view)
             GLib.idle_add(lambda: self.view.run_dispose())
         else:
             self.view.terminate_web_process()

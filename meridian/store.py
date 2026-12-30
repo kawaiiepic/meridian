@@ -32,6 +32,7 @@ DEFAULTS = {
         "restore_session": True,
         "smooth_scrolling": True,
         "sleep_tabs": True,
+        "gopass": True,
         "update_extensions": True,
         "tint_toolbar": True,
         "own_frame": OWN_FRAME,

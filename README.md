@@ -24,12 +24,21 @@ connected to Apple; Safari is a trademark of Apple Inc.
 | Ctrl+F | Find on page | Ctrl+Y | History |
 | Ctrl+J | Downloads | F12 | Web Inspector |
 | Ctrl+, | Settings | Ctrl+1…9 | Jump to a tab |
+| Ctrl+Shift+] | Picture in Picture | Ctrl+Shift+K | Logins from gopass |
 
 Tabs live in the sidebar. Right-click a tab and choose **Pin to Sidebar** to turn it
 into a tile at the top; right-click a tile to move or unpin it.
 
+Drag a tab out of the sidebar to give it a window of its own, or into the sidebar of
+another window. The page is not reloaded.
+
 When another tab plays something, its controls appear at the bottom of the sidebar.
 Hover to see every card.
+
+**Picture in Picture** is in the address field while a video plays, and on media cards. The
+page moves to the small window with its video, so it cannot be used meanwhile. Videos inside
+frames, as when embedded from another site, are not found. Wayland leaves it to your compositor to keep the window on
+top: its title is `Picture-in-Picture`.
 
 Tabs you have not looked at for 15 minutes are put to sleep to free their memory, and
 load again when you select them. Pinned tabs, and tabs that play something, use the
@@ -38,6 +47,15 @@ camera or hold something you typed, stay awake. You can turn this off in Setting
 If Meridian crashes, `~/.cache/meridian/crash.log` says where, once you have opened it
 again. The log stays on your computer. It can contain messages from websites, so read it
 before sharing it.
+
+## Logins from gopass
+
+If [gopass](https://www.gopass.pw) is installed, logins for the site appear below its login fields
+(click one, or use the arrow keys and Enter). Typing a user name narrows them down. The key in the address field lists the entries
+named after the site, such as `websites/example.com/me`. Click one to fill it in, one-time codes
+included, or copy its password. Entries with other names can be searched, and are only filled
+after asking. **Save Login From This Page** adds what you typed to the store. Logins in frames
+are not filled. Settings → Privacy turns this off.
 
 ## Extensions
 
@@ -68,6 +86,8 @@ Data lives in `~/.local/share/meridian` and `~/.cache/meridian`.
 | `meridian/window.py` | Toolbar, sidebar with tabs and pins, downloads panel, start page, overview |
 | `meridian/sleep.py`, `meridian/crashlog.py` | Putting unused tabs to sleep, the log |
 | `meridian/tab.py` | A tab and its web view, downloads |
+| `meridian/tabdrag.py`, `meridian/pip.py` | Pulling tabs out, Picture in Picture |
+| `meridian/gopass.py` | Logins from gopass |
 | `meridian/media.py` | Media cards and the scripts that watch for playback |
 | `meridian/extensions.py` | Installing and running extensions |
 | `meridian/extension_api.js`, `extension_calls.py` | The `browser.*` API: the extension's side and ours |

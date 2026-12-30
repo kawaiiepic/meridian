@@ -70,7 +70,7 @@ window.meridian:backdrop .lights:not(:hover) button.light { background: color-mi
 .address .shown { font-size: 14px; }
 .address .placeholder { color: var(--dim); }
 .address .insecure { color: var(--dim); }
-.address entry, .find entry, .side-search entry, .sheet entry {
+.address entry, .find entry, .side-search entry, .sheet entry, .logins entry, .logins passwordentry {
   background: none; border: none; box-shadow: none; outline: none; color: var(--fg);
   min-height: 28px; padding: 0 4px; font-size: 14px; caret-color: var(--accent);
 }
@@ -142,6 +142,26 @@ scale.seek:hover > trough > slider { opacity: 1; }
 .suggest .head { font-size: 11px; font-weight: 600; color: var(--dim); padding: 7px 10px 3px; }
 .dim { color: var(--dim); }
 .small { font-size: 11px; }
+
+/* Logins, Picture in Picture, tabs being dragged */
+window.meridian popover.logins > contents { padding: 12px; }
+.loginstitle { font-weight: 600; font-size: 14px; }
+.logins entry, .logins passwordentry { background: var(--press); border-radius: 9px; padding: 0 9px; min-height: 30px; }
+.logins .item { border-radius: 9px; padding: 4px 9px; }
+.logins .item:hover, .logins .item:focus-visible { background: var(--hover); }
+.logins button.tool { min-width: 28px; min-height: 28px; border-radius: 9px; }
+.logins .item.picked, .offer .item:hover { background: var(--accent); color: #fff; }
+.logins .item.picked .dim, .offer .item:hover .dim { color: rgba(255,255,255,.75); }
+window.meridian popover.offer > contents { padding: 5px; }
+.pipnote { color: var(--dim); }
+window.pip, window.pip .pipcontrols { color: #fff; }
+window.meridian.pip { background: #000; }
+.pipcontrols { background: linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.15) 40%, rgba(0,0,0,.6)); padding: 8px; }
+.pipcontrols button.tool { color: #fff; min-width: 30px; min-height: 30px; border-radius: 15px; }
+.pipcontrols button.tool:hover { background: rgba(255,255,255,.22); }
+.pipcontrols button.bigplay { min-width: 52px; min-height: 52px; border-radius: 26px; background: rgba(0,0,0,.35); }
+.tab.loose { opacity: .4; }
+.loosetab { background: rgba(128,128,128,.35); border-radius: 10px; }
 
 /* Menus */
 window.meridian popover, window.meridian popover * { font-family: "SF Pro Text", "SF Pro", Inter, "Adwaita Sans", sans-serif; }

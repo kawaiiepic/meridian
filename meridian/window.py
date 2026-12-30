@@ -3,6 +3,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit
 
+from . import gopass, tabdrag
 from .extension_ui import ExtensionBar
 from .extensions import SCHEME as EXTENSION
 from .media import MediaStack
@@ -102,6 +103,7 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
                                 max_children_per_line=5, selection_mode=Gtk.SelectionMode.NONE,
                                 margin_top=30, margin_bottom=30, margin_start=36, margin_end=36,
                                 valign=Gtk.Align.START)
+        self.login_offer = gopass.Offer(self)
         self.body = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=140)
         self.body.add_named(self.pages, "pages")
         self.body.add_named(scroller(self.flow, css_classes=["overview"]), "overview")
@@ -168,11 +170,16 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         self.addr_stack = Gtk.Stack(hexpand=True)
         self.addr_stack.add_named(self.shown_btn, "show")
         self.addr_stack.add_named(self.entry, "edit")
+        self.pip_btn = icon_button("pip", "Picture in Picture", action="win.pip", size=16)
+        self.pip_btn.set_visible(False)
+        self.key_btn = Gtk.MenuButton(child=Icon("key", 16), tooltip_text="Logins from gopass", visible=False,
+                                      popover=gopass.Logins(self))
+        self.key_btn.get_first_child().add_css_class("tool")
         self.reload_btn = icon_button("reload", "Reload", action="win.reload-or-stop", size=16)
         self.progress = Gtk.ProgressBar(valign=Gtk.Align.END, visible=False)
         self.progress.set_can_target(False)
         self.addr = Gtk.Overlay(css_classes=["capsule", "address"], child=box(
-            self.page_btn, self.reader_btn, self.addr_stack, self.reload_btn))
+            self.page_btn, self.reader_btn, self.addr_stack, self.pip_btn, self.key_btn, self.reload_btn))
         self.addr.add_overlay(self.progress)
         return self.addr
 
@@ -251,6 +258,10 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         act("ctx-pin", lambda: self.pin(self.ctx))
         act("pin-page", lambda: self.pin(self.active))
         act("downloads", self.toggle_downloads)
+        act("ctx-window", lambda: self.tear_off(self.ctx))
+        act("ctx-pip", lambda: self.ctx.toggle_pip())
+        act("pip", lambda: self.active.toggle_pip())
+        act("logins", lambda: self.key_btn.get_visible() and self.key_btn.popup())
         act("ctx-mute", lambda: self.ctx.toggle_mute())
 
     def _share_menu(self):
@@ -271,6 +282,7 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         zoom.set_attribute_value("custom", GLib.Variant("s", "zoom"))
         sections = [
             [("Show Reader", "win.reader"), ("Find on Page…", "win.find")],
+            [("Picture in Picture", "win.pip")],
             [("New Window", "app.new-window"), ("New Private Window", "app.new-private"),
              ("Reopen Closed Tab", "win.reopen-tab")],
             [("Bookmarks", "win.bookmarks"), ("Reading List", "win.reading-list"), ("History", "win.history"),
@@ -330,6 +342,10 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         b.append("Duplicate Tab", "win.ctx-duplicate")
         if tab.address:
             b.append("Pin to Sidebar", "win.ctx-pin")
+        if len(self.tabs) > 1:
+            b.append("Move to New Window", "win.ctx-window")
+        if tab.pip or tab.media and tab.media.get("ratio"):
+            b.append("Leave Picture in Picture" if tab.pip else "Picture in Picture", "win.ctx-pip")
         b.append("Unmute Tab" if tab.view.get_is_muted() else "Mute Tab", "win.ctx-mute")
         m.append_section(None, a)
         m.append_section(None, b)
@@ -388,6 +404,64 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         self.tabs = pinned + rows
         self._relayout()
         self.save_session()
+
+    def row_at(self, y):
+        """Which place among the rows is at this height of the list."""
+        rows = [t for t in self.tabs if not t.pin]
+        for i, t in enumerate(rows):
+            ok, b = t.button.compute_bounds(self.tab_list)
+            if ok and y < b.get_y() + b.get_height():
+                return i
+        return len(rows)
+
+    # -- moving to another window ---------------------------------------------
+    def tear_off(self, tab):
+        if tab in self.tabs and len(self.tabs) > 1:
+            self.app.new_window(self.is_private, tab=tab)
+
+    def take(self, tab, row=None):
+        """Brings a tab here from another window, page and all, without reloading it."""
+        old = tab.win
+        if old is self:
+            self.move_tab(tab, row)
+            return
+        ext, place = self.app.extensions, old.tabs.index(tab)
+        old_id = old.get_id()
+        old._let_go(tab)
+        tab.win, tab.pin = self, None
+        pinned = sum(1 for t in self.tabs if t.pin)
+        self.tabs.insert(len(self.tabs) if row is None else pinned + row, tab)
+        self.pages.add_child(tab.stack)
+        ext.tab_event("tabs.onDetached", tab, tab.id, {"oldWindowId": old_id, "oldPosition": place})
+        self._relayout()
+        ext.tab_event("tabs.onAttached", tab, tab.id,
+                      {"newWindowId": self.get_id(), "newPosition": self.tabs.index(tab)})
+        self.select(tab)
+        self.media.sync()
+        if old.tabs:
+            self.save_session()
+        else:
+            GLib.timeout_add(150, lambda: old.close() and False)     # once the drag from it is over
+
+    def _let_go(self, tab):
+        """Takes a tab out of this window, which is left with an empty list if it was the last."""
+        i = self.tabs.index(tab)
+        self.tabs.remove(tab)
+        if tab is self.active:
+            self.close_find()
+            self.stop_editing()
+            self.show_status("")
+            if self.tabs:
+                self.active = None
+                self.select(self.tabs[min(i, len(self.tabs) - 1)])
+        tab.button.remove_css_class("active")
+        if tab.button.get_parent():
+            self.tab_list.remove(tab.button)
+        self.pages.remove(tab.stack)
+        self.media.sync()
+        self._relayout()
+        if self.tabs and self.body.get_visible_child_name() == "overview":
+            self._fill_overview()
 
     # -- pinned sites -------------------------------------------------------
     def _fill_pins(self):
@@ -462,13 +536,14 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
             self.active.button.remove_css_class("active")
         self.close_find()
         self.stop_editing()
+        self.login_offer.hide_now()
         self.active = tab
         tab.button.add_css_class("active")
         # Hiding a focused widget makes GTK pick a new focus on its own later.
         self.set_focus(None)
         self.sync(tab)
         tab.wake()
-        if tab.address:
+        if tab.address and not tab.pip:
             tab.view.grab_focus()
         self._fill_pins()
         self.media.sync()
@@ -557,6 +632,10 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
                          ("add-reading", bool(tab.address)), ("inspect", bool(tab.address))):
             self.lookup_action(name).set_enabled(bool(on))
         self.reload_btn.set_visible(bool(tab.address))
+        self.key_btn.set_visible(self.store.pref("gopass") and gopass.installed()
+                                 and tab.address.startswith(("http://", "https://")) and not tab.error_for)
+        self.lookup_action("pip").set_enabled(bool(tab.address) and not tab.pending)
+        self.sync_media(tab)
         self.share_btn.set_sensitive(bool(tab.address))
         loading = v.is_loading()
         self.reload_btn.get_child().set_name_("close" if loading else "reload")
@@ -582,6 +661,11 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         self.sync_title(tab)
         self.sync_progress(tab)
         self.sync_tint(tab)
+
+    def sync_media(self, tab):
+        if tab is self.active:
+            self.pip_btn.set_visible(bool(tab.pip or tab.media and tab.media.get("ratio")))
+            self.pip_btn.set_tooltip_text("Leave Picture in Picture" if tab.pip else "Picture in Picture")
 
     def sync_title(self, tab):
         if tab is self.active:
@@ -625,7 +709,7 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
         self.apply_theme()
         self._relayout()
         if self.active:
-            self.sync_tint(self.active)
+            self.sync(self.active)
             if not self.active.address:
                 self.fill_start()
         self._fill_side()
@@ -899,6 +983,7 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
                          child=box(Icon("plus", 14), label("New Tab"), spacing=9))
         self.tab_list = box(vertical=True, spacing=1)
         self.tab_scroll = scroller(self.tab_list)
+        tabdrag.accept(self, self.tab_scroll)
         home = box(self.pin_grid, new, self.tab_scroll, vertical=True, spacing=2,
                    margin_start=8, margin_end=8, margin_top=4)
 
@@ -1263,6 +1348,7 @@ class Window(ExtensionBar, Gtk.ApplicationWindow):
     def _on_close(self, *_):
         self._keep_downloads()
         self.media.drop()
+        self.login_offer.unparent()
         self.app.window_closing(self)
         self.store.listeners.remove(self.refresh)
         Gtk.StyleContext.remove_provider_for_display(self.get_display(), self.tint)

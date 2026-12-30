@@ -24,7 +24,7 @@ def idle(tab, now):
     """Whether a tab could sleep, as far as can be told without asking the page."""
     v, off = tab.view, WebKit.MediaCaptureState.NONE
     return not (
-        tab is tab.win.active or tab.closed or tab.pin or tab.edited or tab.error_for
+        tab is tab.win.active or tab.closed or tab.pin or tab.pip or tab.edited or tab.error_for
         or now - tab.last_used < AFTER
         or not tab.address.startswith(("http://", "https://"))
         or v.is_playing_audio() or tab.media and not tab.media.get("paused")
